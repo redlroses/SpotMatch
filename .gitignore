@@ -1,0 +1,36 @@
+# .NET
+bin/
+obj/
+out/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+TestResults/
+*.trx
+*.coverage
+
+# Node / Vite / Frontend
+node_modules/
+dist/
+dist-ssr/
+*.tsbuildinfo
+*.local
+.env
+.env.*
+!.env.example
+coverage/
+
+# IDE & OS
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+
+# Local runtime data
+App_Data/
