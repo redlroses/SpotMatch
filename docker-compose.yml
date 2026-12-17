@@ -1,0 +1,135 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: spotmatch
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres_change_me}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d spotmatch"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:4.0-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-guest}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASS:-guest}
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  minio:
+    image: pgsty/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin}
+    volumes:
+      - minio_data:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    restart: unless-stopped
+
+  migrator:
+    build:
+      context: .
+      dockerfile: src/SpotMatch.Api/Dockerfile
+    command: ["--migrate"]
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      ConnectionStrings__spotmatch: Host=postgres;Database=spotmatch;Username=postgres;Password=${POSTGRES_PASSWORD:-postgres_change_me}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: src/SpotMatch.Api/Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      ConnectionStrings__spotmatch: Host=postgres;Database=spotmatch;Username=postgres;Password=${POSTGRES_PASSWORD:-postgres_change_me}
+      ConnectionStrings__redis: redis:6379
+      ConnectionStrings__rabbitmq: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@rabbitmq:5672/
+      Media__Provider: ${MEDIA_PROVIDER:-S3}
+      Media__PublicBaseUrl: /api/media
+      Media__S3__ServiceUrl: ${S3_SERVICE_URL:-http://minio:9000}
+      Media__S3__AccessKey: ${MINIO_ACCESS_KEY:-minioadmin}
+      Media__S3__SecretKey: ${MINIO_SECRET_KEY:-minioadmin}
+      Media__S3__BucketName: ${S3_BUCKET_NAME:-spotmatch-media}
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:-change-this-production-signing-key-at-least-32-chars}
+      Telegram__BotToken: ${TELEGRAM_BOT_TOKEN:-}
+      Telegram__WebhookSecretToken: ${TELEGRAM_WEBHOOK_SECRET:-}
+      Telegram__WebAppUrl: ${TELEGRAM_WEBAPP_URL:-}
+      Telegram__NotificationsEnabled: ${TELEGRAM_NOTIFICATIONS_ENABLED:-true}
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    restart: unless-stopped
+
+  enrichment-worker:
+    build:
+      context: .
+      dockerfile: src/SpotMatch.Enrichment.Worker/Dockerfile
+    environment:
+      DOTNET_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      ConnectionStrings__rabbitmq: amqp://${RABBITMQ_USER:-guest}:${RABBITMQ_PASS:-guest}@rabbitmq:5672/
+      Media__Provider: ${MEDIA_PROVIDER:-S3}
+      Media__PublicBaseUrl: /api/media
+      Media__S3__ServiceUrl: ${S3_SERVICE_URL:-http://minio:9000}
+      Media__S3__AccessKey: ${MINIO_ACCESS_KEY:-minioadmin}
+      Media__S3__SecretKey: ${MINIO_SECRET_KEY:-minioadmin}
+      Media__S3__BucketName: ${S3_BUCKET_NAME:-spotmatch-media}
+      AI__Provider: ${AI_PROVIDER:-Mock}
+      AI__Endpoint: ${AI_ENDPOINT:-http://host.docker.internal:11434/v1}
+      AI__ApiKey: ${AI_API_KEY:-}
+      AI__Model: ${AI_MODEL:-llama3.2}
+      AI__TimeoutSeconds: ${AI_TIMEOUT_SECONDS:-30}
+      AI__MaxParallelMessages: ${AI_MAX_PARALLEL:-4}
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: src/web/Dockerfile
+      args:
+        VITE_TELEGRAM_BOT_USERNAME: ${VITE_TELEGRAM_BOT_USERNAME:-}
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  minio_data:
