@@ -18,6 +18,15 @@ public static class SpotsModule
                 npgsql.MigrationsHistoryTable("__EFMigrationsHistory", "spots"))
                 .UseSnakeCaseNamingConvention());
 
+        services.AddHttpClient("spot-photo-import", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("SpotMatch/1.0 (+https://spotmatch.app)");
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+        {
+            AllowAutoRedirect = false
+        });
+
         services.AddScoped<SpotService>();
         services.AddScoped<ISpotReadService, SpotReadService>();
 

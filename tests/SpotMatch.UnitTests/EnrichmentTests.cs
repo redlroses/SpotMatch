@@ -1,6 +1,8 @@
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using SpotMatch.Api.Common;
 using SpotMatch.Api.Modules.Spots;
 using SpotMatch.Contracts.Events;
 using SpotMatch.Enrichment.Worker;
@@ -142,6 +144,49 @@ public sealed class EnrichmentTests
         Assert.Null(DuplicateSpotDetector.FindPossibleDuplicate(uniqueCandidate, existing));
     }
 
+    [Fact]
+    public void DuplicateSpotDetector_ShouldMatchCyrillicTransliterationAndReturnMatchDetails()
+    {
+        var ichiranId = Guid.NewGuid();
+        var existing = new List<SpotDuplicateCandidate>
+        {
+            new(ichiranId, "Ichiran Ramen Shibuya", 35.6598, 139.7006)
+        };
+
+        var cyrillicCandidate = new SpotDuplicateCandidate(Guid.NewGuid(), "Ичиран Рамен Сибуя", null, null);
+        var matches = DuplicateSpotDetector.FindMatches(cyrillicCandidate, existing);
+
+        var match = Assert.Single(matches);
+        Assert.Equal(ichiranId, match.SpotId);
+        Assert.Equal("Ichiran Ramen Shibuya", match.Title);
+        Assert.Equal("similar_title", match.Reason);
+        Assert.True(match.Similarity >= 0.8);
+    }
+
+    [Fact]
+    public void PromptBuilder_BuildDraftAndDuplicateCheck_ShouldEscapeUntrustedXml()
+    {
+        var draftMessages = PromptBuilder.BuildDraft(new SpotAiDraftRequested(
+            "Food",
+            "Cafe <script>",
+            "Note & info",
+            "https://example.com",
+            "Tokyo"));
+        Assert.Contains("<draft_request>", draftMessages[1].Text);
+        Assert.Contains("&lt;script&gt;", draftMessages[1].Text);
+
+        var dupId = Guid.NewGuid();
+        var dupMessages = PromptBuilder.BuildDuplicateCheck(new SpotDuplicateCheckRequested(
+            "Food",
+            "Cafe <evil>",
+            "Tokyo",
+            [new ExistingSpotSummary(dupId, "Real <Cafe>", "Shibuya")]));
+        Assert.Contains("<existing_places>", dupMessages[1].Text);
+        Assert.Contains(dupId.ToString(), dupMessages[1].Text);
+        Assert.Contains("&lt;evil&gt;", dupMessages[1].Text);
+        Assert.Contains("&lt;Cafe&gt;", dupMessages[1].Text);
+    }
+
     [Theory]
     [InlineData("http://127.0.0.1/test.png")]
     [InlineData("https://169.254.169.254/latest/meta-data/")]
@@ -157,6 +202,117 @@ public sealed class EnrichmentTests
         var key = await fetcher.TryFetchAndStoreAsync(unsafeUrl, CancellationToken.None);
 
         Assert.Null(key);
+    }
+
+    [Theory]
+    [InlineData(true, "Ollama", 1)]
+    [InlineData(false, "Ollama", 0)]
+    [InlineData(true, "Mock", 0)]
+    public async Task AiWarmupService_ShouldRespectWarmupFlagAndProvider(
+        bool warmupEnabled,
+        string provider,
+        int expectedCalls)
+    {
+        var chatClient = new CountingChatClient();
+        var options = Options.Create(new AiOptions
+        {
+            Provider = provider,
+            Model = "gemma4",
+            WarmupOnStartup = warmupEnabled
+        });
+
+        var service = new AiWarmupService(chatClient, options, NullLogger<AiWarmupService>.Instance);
+        await service.StartAsync(CancellationToken.None);
+        await Task.Delay(50);
+        await service.StopAsync(CancellationToken.None);
+
+        Assert.Equal(expectedCalls, chatClient.Calls);
+    }
+
+    [Theory]
+    [InlineData("ru", "fr-FR,en;q=0.8", "ru")]
+    [InlineData("ru-RU", null, "ru")]
+    [InlineData("pt_BR", "de", "pt")]
+    [InlineData(null, "de;q=0.5,ru-RU;q=0.9,en;q=0.8", "ru")]
+    [InlineData("invalid!", "*, en-US;q=0.7, ja;q=0.9", "ja")]
+    [InlineData(null, "de;q=0,*;q=0.5", "en")]
+    [InlineData(null, null, "en")]
+    [InlineData("", "123", "en")]
+    public void PreferredLanguageResolver_ShouldFollowPriorityAndFallbackToEnglish(
+        string? userLanguageCode,
+        string? acceptLanguageHeader,
+        string expected)
+    {
+        var resolved = PreferredLanguageResolver.Resolve(userLanguageCode, acceptLanguageHeader);
+
+        Assert.Equal(expected, resolved);
+    }
+
+    [Fact]
+    public void PromptBuilder_ShouldIncludeOutputLanguageAndEscapedGroundingFacts()
+    {
+        var grounding = new PlaceGroundingContext(
+            "Human Beach Nagase",
+            "Nomicho Nakamachi, Etajima, Hiroshima <JP>",
+            "Пляж",
+            ["beach", "natural_feature"],
+            34.2264,
+            132.4529,
+            "GooglePlaces");
+
+        var enrichMessages = PromptBuilder.Build(
+            new SpotEnrichmentRequested(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                "Travel",
+                "Human Beach Nagase",
+                "Nice place",
+                null,
+                null,
+                LanguageCode: "ru-RU"),
+            grounding);
+
+        var enrichPrompt = enrichMessages[1].Text!;
+        Assert.Contains("<output_language>ru</output_language>", enrichPrompt);
+        Assert.Contains("<verified_place_facts>", enrichPrompt);
+        Assert.Contains("<provider>GooglePlaces</provider>", enrichPrompt);
+        Assert.Contains("<primary_type>Пляж</primary_type>", enrichPrompt);
+        Assert.Contains("<types>beach, natural_feature</types>", enrichPrompt);
+        Assert.Contains("Etajima, Hiroshima &lt;JP&gt;", enrichPrompt);
+        Assert.Contains("<coordinates>34.2264,132.4529</coordinates>", enrichPrompt);
+
+        var draftMessages = PromptBuilder.BuildDraft(
+            new SpotAiDraftRequested("Travel", "Human Beach Nagase", null, null, null),
+            grounding);
+
+        Assert.Contains("<output_language>en</output_language>", draftMessages[1].Text!);
+        Assert.Contains("<verified_place_facts>", draftMessages[1].Text!);
+    }
+
+    private sealed class CountingChatClient : IChatClient
+    {
+        public int Calls { get; private set; }
+
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, "OK")));
+        }
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.CompletedTask;
+            yield break;
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+        public void Dispose() { }
     }
 
     private sealed class ThrowingHttpClientFactory : IHttpClientFactory

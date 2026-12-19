@@ -82,9 +82,17 @@ public sealed record BoardDetailDto(
 public sealed record BoardMemberDto(
     long TelegramId,
     BoardRole Role,
-    DateTimeOffset JoinedAt);
+    DateTimeOffset JoinedAt,
+    string FirstName = "",
+    string? Username = null,
+    string? PhotoUrl = null);
 
 /// <summary>
 /// Response containing a newly rotated invite code.
 /// </summary>
 public sealed record RotateInviteCodeResponse(string InviteCode, uint Version);
+
+/// <summary>
+/// Response returned after uploading and compressing a board icon image.
+/// </summary>
+public sealed record BoardIconUploadDto(string IconUrl, uint Version);

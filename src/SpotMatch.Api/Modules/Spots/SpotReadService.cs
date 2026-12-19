@@ -17,7 +17,14 @@ internal sealed class SpotReadService(SpotsDbContext db) : ISpotReadService
                 s.PhotoKeys,
                 s.Latitude,
                 s.Longitude,
-                s.SearchName))
+                s.SearchName,
+                s.LocationLabel,
+                s.Category,
+                s.PriceTier,
+                s.BriefDescription,
+                s.DetailedDescription,
+                s.Tags,
+                s.SourceUrl))
             .SingleOrDefaultAsync(ct);
 
     public async Task<IReadOnlyDictionary<Guid, SpotVoteTarget>> GetSpotsByIdsAsync(
@@ -41,7 +48,14 @@ internal sealed class SpotReadService(SpotsDbContext db) : ISpotReadService
                 s.PhotoKeys,
                 s.Latitude,
                 s.Longitude,
-                s.SearchName))
+                s.SearchName,
+                s.LocationLabel,
+                s.Category,
+                s.PriceTier,
+                s.BriefDescription,
+                s.DetailedDescription,
+                s.Tags,
+                s.SourceUrl))
             .ToDictionaryAsync(s => s.SpotId, ct);
     }
 }

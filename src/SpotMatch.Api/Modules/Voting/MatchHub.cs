@@ -12,6 +12,8 @@ public sealed class MatchHub(IBoardReadService boardReadService) : Hub
 {
     public const string Route = "/hubs/matches";
     public const string MatchCreatedEvent = "MatchCreated";
+    public const string MatchRevokedEvent = "MatchRevoked";
+    public const string SpotUpdatedEvent = "SpotUpdated";
 
     public static string BoardGroup(Guid boardId) => $"board:{boardId}";
 

@@ -81,6 +81,7 @@ services:
       Telegram__WebhookSecretToken: ${TELEGRAM_WEBHOOK_SECRET:-}
       Telegram__WebAppUrl: ${TELEGRAM_WEBAPP_URL:-}
       Telegram__NotificationsEnabled: ${TELEGRAM_NOTIFICATIONS_ENABLED:-true}
+      Telegram__AutoConfigureBot: ${TELEGRAM_AUTO_CONFIGURE_BOT:-true}
     depends_on:
       migrator:
         condition: service_completed_successfully
@@ -111,6 +112,13 @@ services:
       AI__Model: ${AI_MODEL:-llama3.2}
       AI__TimeoutSeconds: ${AI_TIMEOUT_SECONDS:-30}
       AI__MaxParallelMessages: ${AI_MAX_PARALLEL:-4}
+      AI__WarmupOnStartup: ${AI_WARMUP_ON_STARTUP:-true}
+      Places__Enabled: ${PLACES_ENABLED:-true}
+      Places__TimeoutSeconds: ${PLACES_TIMEOUT_SECONDS:-8}
+      Places__MaxPhotosToFetch: ${PLACES_MAX_PHOTOS:-3}
+      Places__GooglePlacesApiKey: ${GOOGLE_PLACES_API_KEY:-}
+      Places__FoursquareApiKey: ${FOURSQUARE_API_KEY:-}
+      Places__UnsplashAccessKey: ${UNSPLASH_ACCESS_KEY:-}
     depends_on:
       rabbitmq:
         condition: service_healthy

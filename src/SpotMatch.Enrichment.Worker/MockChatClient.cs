@@ -13,13 +13,49 @@ internal sealed class MockChatClient : IChatClient
         CancellationToken cancellationToken = default)
     {
         var userPrompt = messages.LastOrDefault(m => m.Role == ChatRole.User)?.Text ?? string.Empty;
+
+        if (userPrompt.Contains("<existing_places>", StringComparison.Ordinal))
+        {
+            var dupResponse = new ChatResponse(
+                new ChatMessage(ChatRole.Assistant, JsonSerializer.Serialize(new SemanticDuplicateAiOutput([]))))
+            {
+                ModelId = "mock"
+            };
+            return Task.FromResult(dupResponse);
+        }
+
         var title = ExtractTag(userPrompt, "title") ?? "SpotMatch Place";
         var category = ExtractTag(userPrompt, "board_category") ?? "places";
         var location = ExtractTag(userPrompt, "location_label");
+        var brief = ExtractTag(userPrompt, "brief_description");
 
         var searchName = string.IsNullOrWhiteSpace(location)
             ? title
             : $"{title}, {location}";
+
+        if (userPrompt.Contains("<draft_request>", StringComparison.Ordinal))
+        {
+            var draftPayload = new DraftSpotAiOutput(
+                title,
+                string.IsNullOrWhiteSpace(brief) ? $"Great {category.ToLowerInvariant()} pick: {title}." : brief,
+                $"{title} curated for your {category} board.",
+                location,
+                category,
+                2,
+                [category.ToLowerInvariant(), "spotmatch", "draft"],
+                searchName,
+                null,
+                null,
+                null,
+                new Dictionary<string, string> { ["provider"] = "mock" });
+
+            var draftResponse = new ChatResponse(
+                new ChatMessage(ChatRole.Assistant, JsonSerializer.Serialize(draftPayload)))
+            {
+                ModelId = "mock"
+            };
+            return Task.FromResult(draftResponse);
+        }
 
         var payload = new EnrichedSpotResult(
             $"{title} curated for your {category} board.",

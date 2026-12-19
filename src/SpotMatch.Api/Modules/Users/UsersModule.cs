@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using SpotMatch.Api.Common;
 
 namespace SpotMatch.Api.Modules.Users;
 
@@ -18,6 +19,7 @@ public static class UsersModule
                 .UseSnakeCaseNamingConvention());
 
         services.AddScoped<UserService>();
+        services.AddScoped<IUserReadService, UserReadService>();
         services.AddSingleton<JwtTokenService>();
 
         return services;

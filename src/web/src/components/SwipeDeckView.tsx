@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import {
   apiClient,
@@ -10,6 +10,7 @@ import {
 } from '../api/client';
 import { useSwipeQueue } from '../hooks/useSwipeQueue';
 import { triggerHaptic } from '../lib/telegram';
+import { SwipeCard, type SwipeCardHandle } from './SwipeCard';
 
 interface SwipeDeckViewProps {
   boardId: string;
@@ -29,10 +30,7 @@ export function SwipeDeckView({
   onGoToSpots,
 }: SwipeDeckViewProps) {
   const queryClient = useQueryClient();
-  const [photoIndex, setPhotoIndex] = useState(0);
-  const [expanded, setExpanded] = useState(false);
-  const [dragOffsetX, setDragOffsetX] = useState(0);
-  const dragStartXRef = useRef<number | null>(null);
+  const topCardRef = useRef<SwipeCardHandle | null>(null);
 
   const deckQuery = useInfiniteQuery({
     queryKey: ['deck', boardId],
@@ -71,9 +69,19 @@ export function SwipeDeckView({
     [],
   );
 
+  const deleteVote = useCallback(async (targetBoardId: string, spotId: string): Promise<void> => {
+    const response = await apiClient.DELETE('/api/boards/{boardId}/votes/{spotId}', {
+      params: { path: { boardId: targetBoardId, spotId } },
+    });
+    if (response.error) {
+      throw new Error(extractApiError(response.error, 'Не удалось отменить голос.'));
+    }
+  }, []);
+
   const handleQueueSuccess = useCallback(
     (result: VoteResultDto) => {
       void queryClient.invalidateQueries({ queryKey: ['consensus', boardId] });
+      void queryClient.invalidateQueries({ queryKey: ['my-votes', boardId] });
       if (result.isMatch) {
         triggerHaptic('success');
         void queryClient.invalidateQueries({ queryKey: ['matches', boardId] });
@@ -86,6 +94,12 @@ export function SwipeDeckView({
     [allSpots, boardId, onVoteMatch, queryClient],
   );
 
+  const handleUndoSuccess = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ['consensus', boardId] });
+    void queryClient.invalidateQueries({ queryKey: ['my-votes', boardId] });
+    void queryClient.invalidateQueries({ queryKey: ['matches', boardId] });
+  }, [boardId, queryClient]);
+
   const handleQueueError = useCallback(
     (message: string) => {
       triggerHaptic('error');
@@ -94,25 +108,45 @@ export function SwipeDeckView({
     [onError],
   );
 
-  const { hiddenSpotIds, pendingCount, enqueueVote } = useSwipeQueue({
+  const {
+    hiddenSpotIds,
+    restoredSpots,
+    pendingCount,
+    canUndo,
+    enqueueVote,
+    enqueueUndo,
+  } = useSwipeQueue({
     boardId,
     castVote,
+    deleteVote,
     onSuccess: handleQueueSuccess,
+    onUndoSuccess: handleUndoSuccess,
     onError: handleQueueError,
   });
 
-  const visibleSpots = useMemo(
-    () => allSpots.filter((s) => !hiddenSpotIds.has(s.id)),
-    [allSpots, hiddenSpotIds],
-  );
+  const visibleSpots = useMemo(() => {
+    const merged: SpotDto[] = [];
+    const seen = new Set<string>();
+
+    for (const spot of restoredSpots) {
+      if (!hiddenSpotIds.has(spot.id) && !seen.has(spot.id)) {
+        seen.add(spot.id);
+        merged.push(spot);
+      }
+    }
+
+    for (const spot of allSpots) {
+      if (!hiddenSpotIds.has(spot.id) && !seen.has(spot.id)) {
+        seen.add(spot.id);
+        merged.push(spot);
+      }
+    }
+
+    return merged;
+  }, [allSpots, hiddenSpotIds, restoredSpots]);
 
   const currentSpot = visibleSpots[0] ?? null;
-
-  useEffect(() => {
-    setPhotoIndex(0);
-    setExpanded(false);
-    setDragOffsetX(0);
-  }, [currentSpot?.id]);
+  const nextSpot = visibleSpots[1] ?? null;
 
   useEffect(() => {
     if (visibleSpots.length <= 3 && deckQuery.hasNextPage && !deckQuery.isFetchingNextPage) {
@@ -120,18 +154,47 @@ export function SwipeDeckView({
     }
   }, [deckQuery, visibleSpots.length]);
 
-  const handleSwipe = useCallback(
+  useEffect(() => {
+    const prefetchLimit = Math.min(3, visibleSpots.length);
+    for (let i = 0; i < prefetchLimit; i++) {
+      const url = visibleSpots[i]?.photoUrls[0];
+      if (url) {
+        const img = new Image();
+        img.src = url;
+      }
+    }
+  }, [visibleSpots]);
+
+  const handleCardVote = useCallback(
+    (spot: SpotDto, vote: VoteValue) => {
+      enqueueVote(spot, vote);
+    },
+    [enqueueVote],
+  );
+
+  const triggerAction = useCallback(
     (vote: VoteValue) => {
       if (!currentSpot || !isActive) {
         return;
       }
 
-      triggerHaptic(vote === 'Yes' ? 'medium' : 'light');
-      enqueueVote(currentSpot.id, vote);
-      setDragOffsetX(0);
+      if (topCardRef.current) {
+        topCardRef.current.swipe(vote);
+      } else {
+        enqueueVote(currentSpot, vote);
+      }
     },
     [currentSpot, enqueueVote, isActive],
   );
+
+  const handleUndo = useCallback(() => {
+    if (!canUndo || !isActive) {
+      return;
+    }
+
+    triggerHaptic('light');
+    enqueueUndo();
+  }, [canUndo, enqueueUndo, isActive]);
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
@@ -143,61 +206,76 @@ export function SwipeDeckView({
       }
       if (e.key === 'ArrowRight') {
         e.preventDefault();
-        handleSwipe('Yes');
+        triggerAction('Yes');
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
-        handleSwipe('No');
+        triggerAction('No');
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        handleSwipe('Maybe');
+        triggerAction('Maybe');
+      } else if ((e.key === 'z' || e.key === 'Z') && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        handleUndo();
       }
     }
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [currentSpot, handleSwipe, isActive]);
+  }, [currentSpot, handleUndo, isActive, triggerAction]);
 
-  function handlePointerDown(e: PointerEvent<HTMLDivElement>) {
-    if (!isActive) {
-      return;
-    }
-    dragStartXRef.current = e.clientX;
-  }
-
-  function handlePointerMove(e: PointerEvent<HTMLDivElement>) {
-    if (dragStartXRef.current === null) {
-      return;
-    }
-    setDragOffsetX(e.clientX - dragStartXRef.current);
-  }
-
-  function handlePointerUp() {
-    if (dragStartXRef.current === null) {
-      return;
-    }
-    if (dragOffsetX > 90) {
-      handleSwipe('Yes');
-    } else if (dragOffsetX < -90) {
-      handleSwipe('No');
-    } else {
-      setDragOffsetX(0);
-    }
-    dragStartXRef.current = null;
-  }
+  const undoButton = (
+    <button
+      type="button"
+      disabled={!canUndo || !isActive}
+      onClick={handleUndo}
+      aria-label="Отменить последний свайп"
+      title="Отменить последний свайп"
+      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/15 bg-[var(--sm-surface)] text-[var(--sm-text)] shadow-md transition hover:bg-white/10 active:scale-95 disabled:opacity-35"
+    >
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+        <path d="M3 3v5h5" />
+      </svg>
+    </button>
+  );
 
   if (deckQuery.isLoading) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-        <div className="h-9 w-9 animate-spin rounded-full border-4 border-indigo-500 border-t-transparent" />
-        <p className="mt-3 text-sm text-[var(--sm-hint)]">Готовим карточки...</p>
+      <div className="flex flex-1 flex-col gap-4">
+        <div className="h-4 w-32 animate-pulse rounded bg-white/10" />
+        <div className="overflow-hidden rounded-3xl border border-white/10 bg-[var(--sm-surface)]">
+          <div className="aspect-[4/3] w-full animate-pulse bg-white/10" />
+          <div className="space-y-3 p-5">
+            <div className="h-6 w-2/3 animate-pulse rounded bg-white/10" />
+            <div className="h-4 w-full animate-pulse rounded bg-white/10" />
+            <div className="h-4 w-4/5 animate-pulse rounded bg-white/10" />
+          </div>
+        </div>
       </div>
     );
   }
 
   if (deckQuery.error) {
     return (
-      <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-300">
-        {deckQuery.error.message}
+      <div className="space-y-3 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-300">
+        <p>{deckQuery.error.message}</p>
+        <button
+          type="button"
+          onClick={() => void deckQuery.refetch()}
+          className="rounded-xl bg-white/10 px-3 py-1.5 text-xs font-semibold text-white"
+        >
+          Повторить
+        </button>
       </div>
     );
   }
@@ -205,24 +283,31 @@ export function SwipeDeckView({
   if (!currentSpot) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center rounded-3xl border border-dashed border-white/15 p-8 text-center">
-        <div className="text-3xl">✨</div>
+        <div className="text-3xl" aria-hidden="true">✨</div>
         <h2 className="mt-3 text-lg font-bold">Карточки закончились</h2>
         <p className="mt-1 max-w-xs text-xs text-[var(--sm-hint)]">
           Вы оценили все доступные места на этой доске. Добавьте новые идеи или посмотрите рейтинг консенсуса.
         </p>
-        <button
-          type="button"
-          onClick={onGoToSpots}
-          className="mt-5 rounded-xl bg-[var(--sm-accent)] px-4 py-2.5 text-xs font-semibold text-[var(--sm-accent-text)]"
-        >
-          Добавить место
-        </button>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => void deckQuery.refetch()}
+            className="rounded-xl border border-white/15 bg-[var(--sm-surface)] px-4 py-2.5 text-xs font-semibold text-[var(--sm-text)] hover:bg-white/10"
+          >
+            🔄 Обновить
+          </button>
+          <button
+            type="button"
+            onClick={onGoToSpots}
+            className="rounded-xl bg-[var(--sm-accent)] px-4 py-2.5 text-xs font-semibold text-[var(--sm-accent-text)]"
+          >
+            Добавить место
+          </button>
+          {undoButton}
+        </div>
       </div>
     );
   }
-
-  const photos = currentSpot.photoUrls;
-  const activePhoto = photos[photoIndex] ?? null;
 
   return (
     <div className="flex flex-1 flex-col justify-between gap-4">
@@ -231,115 +316,35 @@ export function SwipeDeckView({
         {pendingCount > 0 && <span>Синхронизация: {pendingCount}</span>}
       </div>
 
-      <article
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        style={{
-          transform: `translateX(${dragOffsetX}px) rotate(${dragOffsetX * 0.03}deg)`,
-        }}
-        className="relative flex flex-col overflow-hidden rounded-3xl border border-white/10 bg-[var(--sm-surface)] shadow-xl transition-transform duration-150 select-none touch-pan-y"
-      >
-        <div className="relative aspect-[4/3] w-full overflow-hidden bg-gradient-to-br from-indigo-900/70 via-zinc-900 to-fuchsia-900/60">
-          {activePhoto ? (
-            <img
-              src={activePhoto}
-              alt={currentSpot.title}
-              className="h-full w-full object-cover"
-              draggable={false}
+      <div className="relative flex flex-1 items-start justify-center">
+        {nextSpot && (
+          <div
+            key={nextSpot.id}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 origin-top scale-[0.96] translate-y-3 opacity-60"
+          >
+            <SwipeCard
+              spot={nextSpot}
+              boardCategory={boardCategory}
+              isTop={false}
+              isActive={false}
+              onVote={() => undefined}
             />
-          ) : (
-            <div className="flex h-full w-full flex-col items-center justify-center p-6 text-center">
-              <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold">
-                {currentSpot.category || boardCategory}
-              </span>
-              <span className="mt-2 text-lg font-bold text-white/90">{currentSpot.title}</span>
-            </div>
-          )}
-
-          {dragOffsetX > 35 && (
-            <div className="absolute left-4 top-4 rounded-xl border-2 border-emerald-400 bg-emerald-500/20 px-3 py-1 text-sm font-black text-emerald-300">
-              YES
-            </div>
-          )}
-          {dragOffsetX < -35 && (
-            <div className="absolute right-4 top-4 rounded-xl border-2 border-rose-400 bg-rose-500/20 px-3 py-1 text-sm font-black text-rose-300">
-              NOPE
-            </div>
-          )}
-
-          {photos.length > 1 && (
-            <>
-              <div className="absolute inset-x-3 top-2 flex gap-1">
-                {photos.map((url, idx) => (
-                  <span
-                    key={url}
-                    className={`h-1 flex-1 rounded-full ${idx === photoIndex ? 'bg-white' : 'bg-white/30'}`}
-                  />
-                ))}
-              </div>
-              <button
-                type="button"
-                aria-label="Предыдущее фото"
-                onClick={() => setPhotoIndex((i) => (i > 0 ? i - 1 : photos.length - 1))}
-                className="absolute inset-y-0 left-0 w-1/3"
-              />
-              <button
-                type="button"
-                aria-label="Следующее фото"
-                onClick={() => setPhotoIndex((i) => (i + 1) % photos.length)}
-                className="absolute inset-y-0 right-0 w-1/3"
-              />
-            </>
-          )}
-        </div>
-
-        <div className="space-y-3 p-5">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h2 className="text-xl font-extrabold leading-tight">{currentSpot.title}</h2>
-              {currentSpot.locationLabel && (
-                <p className="mt-0.5 text-xs text-[var(--sm-hint)]">📍 {currentSpot.locationLabel}</p>
-              )}
-            </div>
-            {currentSpot.priceTier && (
-              <span className="rounded-lg bg-white/10 px-2 py-1 text-xs font-semibold text-emerald-300">
-                {'$'.repeat(currentSpot.priceTier)}
-              </span>
-            )}
           </div>
+        )}
 
-          <p className="text-sm text-[var(--sm-text)]/90">{currentSpot.briefDescription}</p>
-
-          {currentSpot.detailedDescription && (
-            <div>
-              <button
-                type="button"
-                onClick={() => setExpanded((prev) => !prev)}
-                className="text-xs font-semibold text-[var(--sm-link)]"
-              >
-                {expanded ? 'Скрыть подробности' : 'Подробнее от AI'}
-              </button>
-              {expanded && (
-                <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-[var(--sm-hint)]">
-                  {currentSpot.detailedDescription}
-                </p>
-              )}
-            </div>
-          )}
-
-          {currentSpot.tags.length > 0 && (
-            <div className="flex flex-wrap gap-1.5">
-              {currentSpot.tags.map((tag) => (
-                <span key={tag} className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] text-[var(--sm-hint)]">
-                  #{tag}
-                </span>
-              ))}
-            </div>
-          )}
+        <div className="relative z-10 w-full">
+          <SwipeCard
+            ref={topCardRef}
+            key={currentSpot.id}
+            spot={currentSpot}
+            boardCategory={boardCategory}
+            isTop
+            isActive={isActive}
+            onVote={handleCardVote}
+          />
         </div>
-      </article>
+      </div>
 
       {!isActive && (
         <p className="text-center text-xs text-amber-300">
@@ -347,34 +352,37 @@ export function SwipeDeckView({
         </p>
       )}
 
-      <div className="grid grid-cols-3 gap-3 pb-2">
-        <button
-          type="button"
-          disabled={!isActive}
-          onClick={() => handleSwipe('No')}
-          aria-label="Нет"
-          className="rounded-2xl border border-rose-500/30 bg-rose-500/15 py-3.5 text-sm font-bold text-rose-300 transition active:scale-95 disabled:opacity-40"
-        >
-          ✕ Нет
-        </button>
-        <button
-          type="button"
-          disabled={!isActive}
-          onClick={() => handleSwipe('Maybe')}
-          aria-label="Возможно"
-          className="rounded-2xl border border-amber-500/30 bg-amber-500/15 py-3.5 text-sm font-bold text-amber-300 transition active:scale-95 disabled:opacity-40"
-        >
-          ? Может
-        </button>
-        <button
-          type="button"
-          disabled={!isActive}
-          onClick={() => handleSwipe('Yes')}
-          aria-label="Да"
-          className="rounded-2xl border border-emerald-500/30 bg-emerald-500/20 py-3.5 text-sm font-bold text-emerald-300 transition active:scale-95 disabled:opacity-40"
-        >
-          ♥ Да
-        </button>
+      <div className="flex items-center gap-2.5 pb-2">
+        {undoButton}
+        <div className="grid flex-1 grid-cols-3 gap-2.5">
+          <button
+            type="button"
+            disabled={!isActive}
+            onClick={() => triggerAction('No')}
+            aria-label="Нет"
+            className="rounded-2xl border border-rose-500/30 bg-rose-500/15 py-3.5 text-sm font-bold text-rose-300 transition active:scale-95 disabled:opacity-40"
+          >
+            ✕ Нет
+          </button>
+          <button
+            type="button"
+            disabled={!isActive}
+            onClick={() => triggerAction('Maybe')}
+            aria-label="Возможно"
+            className="rounded-2xl border border-amber-500/30 bg-amber-500/15 py-3.5 text-sm font-bold text-amber-300 transition active:scale-95 disabled:opacity-40"
+          >
+            ? Может
+          </button>
+          <button
+            type="button"
+            disabled={!isActive}
+            onClick={() => triggerAction('Yes')}
+            aria-label="Да"
+            className="rounded-2xl border border-emerald-500/30 bg-emerald-500/20 py-3.5 text-sm font-bold text-emerald-300 transition active:scale-95 disabled:opacity-40"
+          >
+            ♥ Да
+          </button>
+        </div>
       </div>
     </div>
   );

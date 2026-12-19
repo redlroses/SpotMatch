@@ -22,6 +22,29 @@ public static class VotingEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
+        group.MapGet("/votes/my", GetMyVotesAsync)
+            .WithName("GetMyVotes")
+            .WithSummary("Returns the authenticated user's own votes on a board")
+            .Produces<IReadOnlyList<MyVotedSpotDto>>()
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        group.MapDelete("/votes/{spotId:guid}", DeleteVoteAsync)
+            .WithName("DeleteVote")
+            .WithSummary("Removes the current user's vote for a spot and revokes the match if the threshold is no longer met")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        group.MapDelete("/votes", ResetMyVotesAsync)
+            .WithName("ResetMyVotes")
+            .WithSummary("Clears all votes cast by the current user on the board and re-evaluates affected matches")
+            .Produces(StatusCodes.Status204NoContent)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
         group.MapGet("/matches", GetMatchesAsync)
             .WithName("GetBoardMatches")
             .WithSummary("Lists matched spots for the board ordered by match time descending")
@@ -46,6 +69,30 @@ public static class VotingEndpoints
         VotingService service,
         CancellationToken ct) =>
         (await service.CastVoteAsync(boardId, principal.GetTelegramId(), request, ct)).ToHttpResult();
+
+    private static async Task<IResult> GetMyVotesAsync(
+        Guid boardId,
+        ClaimsPrincipal principal,
+        VotingService service,
+        CancellationToken ct) =>
+        (await service.GetMyVotesAsync(boardId, principal.GetTelegramId(), ct)).ToHttpResult();
+
+    private static async Task<IResult> DeleteVoteAsync(
+        Guid boardId,
+        Guid spotId,
+        ClaimsPrincipal principal,
+        VotingService service,
+        CancellationToken ct) =>
+        (await service.DeleteVoteAsync(boardId, principal.GetTelegramId(), spotId, ct))
+            .ToHttpResult(_ => TypedResults.NoContent());
+
+    private static async Task<IResult> ResetMyVotesAsync(
+        Guid boardId,
+        ClaimsPrincipal principal,
+        VotingService service,
+        CancellationToken ct) =>
+        (await service.ResetAllVotesAsync(boardId, principal.GetTelegramId(), ct))
+            .ToHttpResult(_ => TypedResults.NoContent());
 
     private static async Task<IResult> GetMatchesAsync(
         Guid boardId,

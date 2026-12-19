@@ -31,7 +31,14 @@ public sealed record SpotVoteTarget(
     string[] PhotoKeys,
     double? Latitude,
     double? Longitude,
-    string? SearchName);
+    string? SearchName,
+    string? LocationLabel = null,
+    string? Category = null,
+    short? PriceTier = null,
+    string BriefDescription = "",
+    string? DetailedDescription = null,
+    string[]? Tags = null,
+    string? SourceUrl = null);
 
 public interface ISpotReadService
 {
@@ -45,4 +52,19 @@ public interface ISpotReadService
 public interface IVotingReadService
 {
     Task<HashSet<Guid>> GetVotedSpotIdsAsync(Guid boardId, long telegramId, CancellationToken ct);
+}
+
+public sealed record UserSummary(
+    long TelegramId,
+    string? Username,
+    string FirstName,
+    string? LastName,
+    string? PhotoUrl,
+    string? LanguageCode = null);
+
+public interface IUserReadService
+{
+    Task<IReadOnlyDictionary<long, UserSummary>> GetUsersByIdsAsync(
+        IReadOnlyCollection<long> telegramIds,
+        CancellationToken ct);
 }

@@ -7,6 +7,7 @@ export type UserProfileDto = components['schemas']['UserProfileDto'];
 export type BoardSummaryDto = components['schemas']['BoardSummaryDto'];
 export type BoardDetailDto = components['schemas']['BoardDetailDto'];
 export type BoardMemberDto = components['schemas']['BoardMemberDto'];
+export type BoardIconUploadDto = components['schemas']['BoardIconUploadDto'];
 export type BoardRole = components['schemas']['BoardRole'];
 export type MatchRule = components['schemas']['MatchRule'];
 export type CreateBoardRequest = components['schemas']['CreateBoardRequest'];
@@ -15,9 +16,19 @@ export type SpotDto = components['schemas']['SpotDto'];
 export type SpotStatus = components['schemas']['SpotStatus'];
 export type PagedSpotsDto = components['schemas']['PagedSpotsDto'];
 export type CreateSpotRequest = components['schemas']['CreateSpotRequest'];
+export type UpdateSpotRequest = components['schemas']['UpdateSpotRequest'];
+export type ModerateSpotRequest = components['schemas']['ModerateSpotRequest'];
+export type ImportPhotoFromUrlRequest = components['schemas']['ImportPhotoFromUrlRequest'];
+export type GenerateSpotDraftRequest = components['schemas']['GenerateSpotDraftRequest'];
+export type SpotAiDraftDto = components['schemas']['SpotAiDraftDto'];
+export type CheckDuplicatesRequest = components['schemas']['CheckDuplicatesRequest'];
+export type DuplicateCandidateDto = components['schemas']['DuplicateCandidateDto'];
+export type BoardSpotFacetsDto = components['schemas']['BoardSpotFacetsDto'];
 export type PhotoUploadDto = components['schemas']['PhotoUploadDto'];
 export type MatchDto = components['schemas']['MatchDto'];
+export type VoterDto = components['schemas']['VoterDto'];
 export type ConsensusSpotDto = components['schemas']['ConsensusSpotDto'];
+export type MyVotedSpotDto = components['schemas']['MyVotedSpotDto'];
 export type VoteResultDto = components['schemas']['VoteResultDto'];
 export type VoteValue = components['schemas']['VoteValue'];
 export type ProblemDetails = components['schemas']['ProblemDetails'];
@@ -33,6 +44,18 @@ export interface MatchCreatedPush {
   searchName: string | null;
   photoUrls: string[];
   thumbUrls: string[];
+}
+
+export interface MatchRevokedPush {
+  boardId: string;
+  spotId: string;
+}
+
+export interface SpotUpdatedPush {
+  boardId: string;
+  spotId: string;
+  status: string;
+  reason: string;
 }
 
 const TOKEN_STORAGE_KEY = 'spotmatch_access_token';
@@ -186,6 +209,33 @@ export async function uploadSpotPhoto(
   }
 
   return (await response.json()) as PhotoUploadDto;
+}
+
+export async function uploadBoardIcon(
+  boardId: string,
+  file: File,
+): Promise<BoardIconUploadDto> {
+  const form = new FormData();
+  form.append('file', file);
+
+  const request = new Request(`${resolveBaseUrl()}/api/boards/${boardId}/icon`, {
+    method: 'POST',
+    body: form,
+  });
+
+  const response = await authorizedFetch(request);
+  if (!response.ok) {
+    let message = 'Не удалось загрузить иконку доски.';
+    try {
+      const problem = (await response.json()) as ProblemDetails;
+      message = problem.detail || problem.title || message;
+    } catch {
+      message = `${message} (${response.status})`;
+    }
+    throw new Error(message);
+  }
+
+  return (await response.json()) as BoardIconUploadDto;
 }
 
 export function extractApiError(error: unknown, fallback: string): string {

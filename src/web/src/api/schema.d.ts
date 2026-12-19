@@ -152,7 +152,8 @@ export interface paths {
         get: operations["GetBoardById"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Deletes a board and asynchronously cleans up its spots, votes, matches, and media */
+        delete: operations["DeleteBoard"];
         options?: never;
         head?: never;
         /** Updates board settings with optimistic concurrency check */
@@ -227,6 +228,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/boards/{boardId}/members/{telegramId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Removes a member from the board and cleans up their votes (admin only) */
+        delete: operations["RemoveBoardMember"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/boards/{boardId}/icon": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compresses and uploads a custom icon for the board (admin only) */
+        post: operations["UploadBoardIcon"];
+        /** Removes the custom icon from the board (admin only) */
+        delete: operations["DeleteBoardIcon"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/boards/{boardId}/spots/deck": {
         parameters: {
             query?: never;
@@ -262,6 +298,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/boards/{boardId}/spots/facets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Returns distinct categories and popular tags used on a board */
+        get: operations["GetBoardSpotFacets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/boards/{boardId}/spots/ai-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generates an editable AI spot draft and fetches WebP photos before saving */
+        post: operations["GenerateSpotAiDraft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/boards/{boardId}/spots/check-duplicates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Detects potential duplicate places using geo proximity, transliteration, and optional AI check */
+        post: operations["CheckSpotDuplicates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/boards/{boardId}/spots/{spotId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Deletes a spot and asynchronously cleans up votes, matches, and media (admin only) */
+        delete: operations["DeleteSpot"];
+        options?: never;
+        head?: never;
+        /** Updates spot details with optimistic concurrency check and optional photo removals */
+        patch: operations["UpdateSpot"];
+        trace?: never;
+    };
     "/api/boards/{boardId}/spots/{spotId}/photos": {
         parameters: {
             query?: never;
@@ -273,6 +378,23 @@ export interface paths {
         put?: never;
         /** Compresses an uploaded photo to WebP and stores it in IMediaStorage */
         post: operations["UploadSpotPhoto"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/boards/{boardId}/spots/{spotId}/photos/from-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Safely downloads a remote HTTPS image, compresses it to WebP, and stores it in IMediaStorage */
+        post: operations["ImportSpotPhotoFromUrl"];
         delete?: never;
         options?: never;
         head?: never;
@@ -313,6 +435,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/boards/{boardId}/spots/{spotId}/re-enrich": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Re-runs AI and external place enrichment while preserving the spot's current status (admin only) */
+        post: operations["ReEnrichSpot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/boards/{boardId}/votes": {
         parameters: {
             query?: never;
@@ -324,7 +463,42 @@ export interface paths {
         put?: never;
         /** Casts or updates a user's vote on an approved spot and evaluates board match rules */
         post: operations["CastVote"];
+        /** Clears all votes cast by the current user on the board and re-evaluates affected matches */
+        delete: operations["ResetMyVotes"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/boards/{boardId}/votes/my": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Returns the authenticated user's own votes on a board */
+        get: operations["GetMyVotes"];
+        put?: never;
+        post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/boards/{boardId}/votes/{spotId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Removes the current user's vote for a spot and revokes the match if the threshold is no longer met */
+        delete: operations["DeleteVote"];
         options?: never;
         head?: never;
         patch?: never;
@@ -399,15 +573,30 @@ export interface components {
             version: number;
             members: components["schemas"]["BoardMemberDto"][];
         };
+        BoardIconUploadDto: {
+            iconUrl: string;
+            /** Format: uint32 */
+            version: number;
+        };
         BoardMemberDto: {
             /** Format: int64 */
             telegramId: number;
             role: components["schemas"]["BoardRole"];
             /** Format: date-time */
             joinedAt: string;
+            /** @default  */
+            firstName: string;
+            /** @default null */
+            username: string | null;
+            /** @default null */
+            photoUrl: string | null;
         };
         /** @enum {unknown} */
         BoardRole: "Member" | "Admin";
+        BoardSpotFacetsDto: {
+            categories: string[];
+            tags: string[];
+        };
         BoardSummaryDto: {
             /** Format: uuid */
             id: string;
@@ -427,6 +616,30 @@ export interface components {
             spotId: string;
             vote: components["schemas"]["VoteValue"];
         };
+        CheckDuplicatesRequest: {
+            title: string;
+            /** @default null */
+            locationLabel: string | null;
+            /** @default null */
+            sourceUrl: string | null;
+            /**
+             * Format: double
+             * @default null
+             */
+            latitude: number | null;
+            /**
+             * Format: double
+             * @default null
+             */
+            longitude: number | null;
+            /**
+             * Format: uuid
+             * @default null
+             */
+            excludeSpotId: string | null;
+            /** @default false */
+            useAi: boolean;
+        };
         ConsensusSpotDto: {
             /** Format: uuid */
             spotId: string;
@@ -443,6 +656,35 @@ export interface components {
             noCount: number;
             isMatch: boolean;
             myVote: components["schemas"]["NullableOfVoteValue"];
+            /** @default null */
+            locationLabel: string | null;
+            /** @default null */
+            category: string | null;
+            /**
+             * Format: int16
+             * @default null
+             */
+            priceTier: number | null;
+            /** @default  */
+            briefDescription: string;
+            /** @default null */
+            detailedDescription: string | null;
+            /** @default null */
+            tags: string[] | null;
+            /** @default null */
+            sourceUrl: string | null;
+            /**
+             * Format: double
+             * @default null
+             */
+            latitude: number | null;
+            /**
+             * Format: double
+             * @default null
+             */
+            longitude: number | null;
+            /** @default null */
+            searchName: string | null;
         };
         CreateBoardRequest: {
             name: string;
@@ -477,12 +719,47 @@ export interface components {
             /** Format: double */
             longitude: number | null;
             tags: string[] | null;
+            /** @default null */
+            detailedDescription: string | null;
+            /** @default null */
+            searchName: string | null;
+            /** @default null */
+            photoUrls: string[] | null;
+            /** @default false */
+            skipAiEnrichment: boolean;
         };
         DevAuthRequest: {
             /** Format: int64 */
             telegramId: number;
             firstName: string;
             username: string | null;
+        };
+        DuplicateCandidateDto: {
+            /** Format: uuid */
+            spotId: string;
+            title: string;
+            locationLabel: string | null;
+            category: string | null;
+            briefDescription: string;
+            thumbUrls: string[];
+            photoUrls: string[];
+            status: components["schemas"]["SpotStatus"];
+            reason: string;
+            /** Format: double */
+            distanceMeters: number | null;
+            /** Format: double */
+            similarity: number;
+        };
+        GenerateSpotDraftRequest: {
+            title: string | null;
+            briefDescription: string | null;
+            sourceUrl: string | null;
+            locationLabel: string | null;
+        };
+        /** Format: binary */
+        IFormFile: string;
+        ImportPhotoFromUrlRequest: {
+            url: string;
         };
         JoinBoardRequest: {
             inviteCode: string;
@@ -510,6 +787,25 @@ export interface components {
             /** Format: double */
             longitude: number | null;
             searchName: string | null;
+            /** @default null */
+            locationLabel: string | null;
+            /** @default null */
+            category: string | null;
+            /**
+             * Format: int16
+             * @default null
+             */
+            priceTier: number | null;
+            /** @default  */
+            briefDescription: string;
+            /** @default null */
+            detailedDescription: string | null;
+            /** @default null */
+            tags: string[] | null;
+            /** @default null */
+            sourceUrl: string | null;
+            /** @default null */
+            voters: components["schemas"]["VoterDto"][] | null;
         };
         /** @enum {unknown} */
         MatchRule: "Unanimous" | "Majority" | "Threshold";
@@ -520,6 +816,30 @@ export interface components {
         MatchRule2: "Unanimous" | "Majority" | "Threshold";
         ModerateSpotRequest: {
             approve: boolean;
+            edits?: components["schemas"]["UpdateSpotRequest2"];
+        };
+        MyVotedSpotDto: {
+            /** Format: uuid */
+            spotId: string;
+            title: string;
+            locationLabel: string | null;
+            category: string | null;
+            /** Format: int16 */
+            priceTier: number | null;
+            briefDescription: string;
+            detailedDescription: string | null;
+            tags: string[];
+            sourceUrl: string | null;
+            /** Format: double */
+            latitude: number | null;
+            /** Format: double */
+            longitude: number | null;
+            searchName: string | null;
+            photoUrls: string[];
+            thumbUrls: string[];
+            vote: components["schemas"]["VoteValue"];
+            /** Format: date-time */
+            votedAt: string;
         };
         /** @enum {unknown|null} */
         NullableOfVoteValue: "Yes" | "No" | "Maybe" | null;
@@ -553,6 +873,23 @@ export interface components {
             inviteCode: string;
             /** Format: uint32 */
             version: number;
+        };
+        SpotAiDraftDto: {
+            title: string;
+            briefDescription: string;
+            detailedDescription: string | null;
+            locationLabel: string | null;
+            category: string | null;
+            /** Format: int16 */
+            priceTier: number | null;
+            tags: string[];
+            searchName: string | null;
+            /** Format: double */
+            latitude: number | null;
+            /** Format: double */
+            longitude: number | null;
+            photoUrls: string[];
+            thumbUrls: string[];
         };
         SpotDto: {
             /** Format: uuid */
@@ -621,6 +958,47 @@ export interface components {
         UpdateMemberRoleRequest: {
             role: components["schemas"]["BoardRole"];
         };
+        UpdateSpotRequest: {
+            title: string;
+            briefDescription: string;
+            detailedDescription: string | null;
+            locationLabel: string | null;
+            category: string | null;
+            /** Format: int16 */
+            priceTier: number | null;
+            tags: string[] | null;
+            sourceUrl: string | null;
+            /** Format: double */
+            latitude: number | null;
+            /** Format: double */
+            longitude: number | null;
+            searchName: string | null;
+            /** Format: uint32 */
+            version: number;
+            /** @default null */
+            removePhotoUrls: string[] | null;
+        };
+        /** @default null */
+        UpdateSpotRequest2: {
+            title: string;
+            briefDescription: string;
+            detailedDescription: string | null;
+            locationLabel: string | null;
+            category: string | null;
+            /** Format: int16 */
+            priceTier: number | null;
+            tags: string[] | null;
+            sourceUrl: string | null;
+            /** Format: double */
+            latitude: number | null;
+            /** Format: double */
+            longitude: number | null;
+            searchName: string | null;
+            /** Format: uint32 */
+            version: number;
+            /** @default null */
+            removePhotoUrls: string[] | null;
+        } | null;
         UserProfileDto: {
             /** Format: int64 */
             telegramId: number;
@@ -629,6 +1007,13 @@ export interface components {
             lastName: string | null;
             photoUrl: string | null;
             languageCode: string | null;
+        };
+        VoterDto: {
+            /** Format: int64 */
+            telegramId: number;
+            firstName: string;
+            username: string | null;
+            photoUrl: string | null;
         };
         VoteResultDto: {
             /** Format: uuid */
@@ -951,6 +1336,44 @@ export interface operations {
             };
         };
     };
+    DeleteBoard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     UpdateBoard: {
         parameters: {
             query?: never;
@@ -1212,6 +1635,174 @@ export interface operations {
             };
         };
     };
+    RemoveBoardMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                boardId: string;
+                telegramId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    UploadBoardIcon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    file: components["schemas"]["IFormFile"];
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardIconUploadDto"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    DeleteBoardIcon: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     GetSwipeDeck: {
         parameters: {
             query?: {
@@ -1391,6 +1982,281 @@ export interface operations {
             };
         };
     };
+    GetBoardSpotFacets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BoardSpotFacetsDto"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GenerateSpotAiDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateSpotDraftRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpotAiDraftDto"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    CheckSpotDuplicates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckDuplicatesRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DuplicateCandidateDto"][];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    DeleteSpot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                boardId: string;
+                spotId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    UpdateSpot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                boardId: string;
+                spotId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSpotRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpotDto"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     UploadSpotPhoto: {
         parameters: {
             query?: never;
@@ -1404,9 +2270,71 @@ export interface operations {
         requestBody: {
             content: {
                 "multipart/form-data": {
-                    /** Format: binary */
-                    file: string;
+                    file: components["schemas"]["IFormFile"];
                 };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotoUploadDto"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    ImportSpotPhotoFromUrl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                boardId: string;
+                spotId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportPhotoFromUrlRequest"];
             };
         };
         responses: {
@@ -1561,6 +2489,56 @@ export interface operations {
             };
         };
     };
+    ReEnrichSpot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                boardId: string;
+                spotId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpotDto"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
     CastVote: {
         parameters: {
             query?: never;
@@ -1584,6 +2562,141 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["VoteResultDto"];
                 };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    ResetMyVotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    GetMyVotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyVotedSpotDto"][];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    DeleteVote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                boardId: string;
+                spotId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Forbidden */
             403: {

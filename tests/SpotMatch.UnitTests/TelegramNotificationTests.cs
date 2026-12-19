@@ -167,6 +167,46 @@ public sealed class TelegramNotificationTests
         Assert.Equal("https://www.google.com/maps/search/?api=1&query=Kurasu%20Kyoto", queryUrl);
     }
 
+    [Fact]
+    public void TryExtractJoinCode_AndBuildWebAppUri_ShouldParseDeepLinksSafely()
+    {
+        Assert.True(TelegramWebhookEndpoint.TryExtractJoinCode("/start join_ab12cd34", out var code));
+        Assert.Equal("AB12CD34", code);
+
+        Assert.False(TelegramWebhookEndpoint.TryExtractJoinCode("/start", out _));
+        Assert.False(TelegramWebhookEndpoint.TryExtractJoinCode("/start join_ab", out _));
+        Assert.False(TelegramWebhookEndpoint.TryExtractJoinCode("/start join_../../evil", out _));
+
+        var uri = TelegramWebhookEndpoint.BuildWebAppUri(new Uri("https://spotmatch.example.com/"), code);
+        Assert.Equal("https://spotmatch.example.com/?join=AB12CD34", uri.ToString());
+    }
+
+    [Fact]
+    public async Task TelegramBotConfigurator_ShouldRegisterCommandsDescriptionsAndMenuButton()
+    {
+        var bot = new StubTelegramBotClient();
+        var options = Options.Create(new TelegramAuthOptions
+        {
+            BotToken = "123456:unit-test-token",
+            WebAppUrl = "https://spotmatch.example.com/",
+            AutoConfigureBot = true
+        });
+
+        var configurator = new TelegramBotConfigurator(
+            bot,
+            options,
+            NullLogger<TelegramBotConfigurator>.Instance);
+
+        await configurator.StartAsync(CancellationToken.None);
+        await Task.Delay(50);
+        await configurator.StopAsync(CancellationToken.None);
+
+        Assert.Contains(bot.AllRequests, r => r is SetMyCommandsRequest);
+        Assert.Contains(bot.AllRequests, r => r is SetMyShortDescriptionRequest);
+        Assert.Contains(bot.AllRequests, r => r is SetMyDescriptionRequest);
+        Assert.Contains(bot.AllRequests, r => r is SetChatMenuButtonRequest);
+    }
+
     private static TelegramNotificationService CreateService(
         StubTelegramBotClient bot,
         BoardAccessContext? boardContext,
@@ -211,6 +251,7 @@ public sealed class TelegramNotificationTests
     {
         public ConcurrentBag<SendMessageRequest> SentMessagesBag { get; } = [];
         public List<SendMessageRequest> SentMessages { get; } = [];
+        public ConcurrentBag<object> AllRequests { get; } = [];
         public Action<long, SendMessageRequest>? OnSend { get; init; }
 
         public bool LocalBotServer => false;
@@ -234,6 +275,7 @@ public sealed class TelegramNotificationTests
             IRequest<TResponse> request,
             CancellationToken cancellationToken = default)
         {
+            AllRequests.Add(request);
             if (request is SendMessageRequest send)
             {
                 var chatId = send.ChatId.Identifier ?? 0;

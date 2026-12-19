@@ -282,8 +282,10 @@ export function BoardsView({ onSelectBoard }: BoardsViewProps) {
         </h2>
 
         {boardsQuery.isLoading && (
-          <div className="rounded-2xl border border-white/10 bg-[var(--sm-surface)] p-6 text-center text-sm text-[var(--sm-hint)]">
-            Загрузка досок...
+          <div className="space-y-3">
+            {[1, 2, 3].map((idx) => (
+              <div key={idx} className="h-20 animate-pulse rounded-2xl bg-white/10" />
+            ))}
           </div>
         )}
 
@@ -309,6 +311,20 @@ export function BoardsView({ onSelectBoard }: BoardsViewProps) {
             onClick={() => onSelectBoard(board.id)}
             className="flex w-full items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[var(--sm-surface)] p-4 text-left transition hover:border-indigo-400/50 active:scale-[0.99]"
           >
+            {board.iconUrl ? (
+              <img
+                src={board.iconUrl}
+                alt={board.name}
+                className="h-11 w-11 shrink-0 rounded-xl object-cover"
+              />
+            ) : (
+              <div
+                aria-hidden="true"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500/40 to-fuchsia-500/30 text-base font-extrabold text-indigo-100"
+              >
+                {board.name.slice(0, 1).toUpperCase() || 'S'}
+              </div>
+            )}
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <span className="rounded-full bg-indigo-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-300">

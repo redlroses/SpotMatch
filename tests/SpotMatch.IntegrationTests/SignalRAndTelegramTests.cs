@@ -5,6 +5,7 @@ using System.Text;
 using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
+using Npgsql;
 using SpotMatch.Api.Modules.Boards;
 using SpotMatch.Api.Modules.Spots;
 using SpotMatch.Api.Modules.Telegram;
@@ -104,6 +105,76 @@ public sealed class SignalRAndTelegramTests(IntegrationTestFixture fixture)
     }
 
     [Fact]
+    public async Task MatchHub_ShouldDeliverSpotUpdated_OnSpotCreateModerateAndDelete()
+    {
+        var (adminClient, adminToken) = await CreateAuthenticatedClientWithTokenAsync(500_020, "SpotHubAdmin");
+        var boardResp = await adminClient.PostAsJsonAsync(
+            "/api/boards",
+            new CreateBoardRequest("Live Spots Board", null, "Food"));
+        var board = (await boardResp.Content.ReadFromJsonAsync<BoardDetailDto>())!;
+
+        var hubUri = new Uri(
+            fixture.Factory.Server.BaseAddress,
+            $"{MatchHub.Route}?access_token={Uri.EscapeDataString(adminToken)}");
+
+        await using var hub = new HubConnectionBuilder()
+            .WithUrl(hubUri, options =>
+            {
+                options.HttpMessageHandlerFactory = _ => fixture.Factory.Server.CreateHandler();
+                options.Transports = HttpTransportType.LongPolling;
+            })
+            .Build();
+
+        var receivedUpdates = new List<SpotUpdatedPushDto>();
+        var gate = new object();
+        hub.On<SpotUpdatedPushDto>(MatchHub.SpotUpdatedEvent, payload =>
+        {
+            lock (gate)
+            {
+                receivedUpdates.Add(payload);
+            }
+        });
+
+        await hub.StartAsync();
+        await hub.InvokeAsync("JoinBoard", board.Id);
+
+        var spotResp = await adminClient.PostAsJsonAsync(
+            $"/api/boards/{board.Id}/spots",
+            new CreateSpotRequest("Live Cafe", "Fresh updates", "Kyoto", "Cafe", null, null, null, null, null));
+        var spot = (await spotResp.Content.ReadFromJsonAsync<SpotDto>())!;
+
+        await TestEventCollector.WaitUntilAsync(() =>
+        {
+            lock (gate)
+            {
+                return receivedUpdates.Any(u => u.SpotId == spot.Id && u.Reason == "created");
+            }
+        });
+
+        (await adminClient.PostAsJsonAsync(
+            $"/api/boards/{board.Id}/spots/{spot.Id}/moderate",
+            new ModerateSpotRequest(true))).EnsureSuccessStatusCode();
+
+        await TestEventCollector.WaitUntilAsync(() =>
+        {
+            lock (gate)
+            {
+                return receivedUpdates.Any(u => u.SpotId == spot.Id && u.Reason == "moderated" && u.Status == "Approved");
+            }
+        });
+
+        (await adminClient.DeleteAsync($"/api/boards/{board.Id}/spots/{spot.Id}")).EnsureSuccessStatusCode();
+
+        await TestEventCollector.WaitUntilAsync(() =>
+        {
+            lock (gate)
+            {
+                return receivedUpdates.Any(u => u.SpotId == spot.Id && u.Reason == "deleted" && u.Status == "Deleted");
+            }
+        });
+    }
+
+    [Fact]
     public async Task TelegramWebhook_ShouldReturn401_WhenSecretTokenMissingOrInvalid_And200WhenValid()
     {
         var anonymous = fixture.Factory.CreateClient();
@@ -133,6 +204,38 @@ public sealed class SignalRAndTelegramTests(IntegrationTestFixture fixture)
         validReq.Headers.Add(TelegramWebhookEndpoint.SecretTokenHeader, IntegrationTestFixture.TestWebhookSecret);
         var validResp = await anonymous.SendAsync(validReq);
         Assert.Equal(HttpStatusCode.OK, validResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task TelegramWebhook_ShouldUpsertUserAndAcceptStartJoinHelpAndCallbackQuery()
+    {
+        var anonymous = fixture.Factory.CreateClient();
+        const string startJoinPayload = """
+            {"update_id":2001,"message":{"message_id":11,"date":1700000000,"from":{"id":500777,"is_bot":false,"first_name":"WebhookUser","username":"wh_user","language_code":"ru"},"chat":{"id":500777,"type":"private"},"text":"/start join_ABCD1234"}}
+            """;
+        const string helpPayload = """
+            {"update_id":2002,"message":{"message_id":12,"date":1700000001,"from":{"id":500777,"is_bot":false,"first_name":"WebhookUser"},"chat":{"id":500777,"type":"private"},"text":"/help"}}
+            """;
+        const string callbackPayload = """
+            {"update_id":2003,"callback_query":{"id":"cb-1","from":{"id":500777,"is_bot":false,"first_name":"WebhookUser"},"chat_instance":"ci-1","data":"help_info","message":{"message_id":12,"date":1700000002,"chat":{"id":500777,"type":"private"},"text":"hi"}}}
+            """;
+
+        foreach (var body in new[] { startJoinPayload, helpPayload, callbackPayload })
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, "/api/telegram/webhook")
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            };
+            req.Headers.Add(TelegramWebhookEndpoint.SecretTokenHeader, IntegrationTestFixture.TestWebhookSecret);
+            var resp = await anonymous.SendAsync(req);
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        }
+
+        await using var conn = new NpgsqlConnection(fixture.PostgresConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT first_name FROM users.users WHERE telegram_id = 500777";
+        Assert.Equal("WebhookUser", await cmd.ExecuteScalarAsync());
     }
 
     private async Task<(HttpClient Client, string Token)> CreateAuthenticatedClientWithTokenAsync(

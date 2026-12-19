@@ -31,3 +31,25 @@ public sealed class PermanentEnrichmentException(string message, Exception? inne
 
 public sealed class TransientEnrichmentException(string message, Exception? innerException = null)
     : Exception(message, innerException);
+
+/// <summary>
+/// Structured JSON payload returned by the LLM when generating an editable pre-save spot draft.
+/// </summary>
+public sealed record DraftSpotAiOutput(
+    string? Title,
+    string? BriefDescription,
+    string? DetailedDescription,
+    string? LocationLabel,
+    string? Category,
+    int? PriceTier,
+    string[]? Tags,
+    string? SearchName,
+    double? Latitude,
+    double? Longitude,
+    string? CandidatePhotoUrl,
+    Dictionary<string, string>? ExtraMetadata);
+
+/// <summary>
+/// Structured JSON payload returned by the LLM for semantic duplicate detection.
+/// </summary>
+public sealed record SemanticDuplicateAiOutput(string[]? DuplicateSpotIds);

@@ -19,4 +19,5 @@ public sealed class TelegramAuthOptions
     public string WebhookSecretToken { get; set; } = string.Empty;
     public string WebAppUrl { get; set; } = string.Empty;
     public bool NotificationsEnabled { get; set; } = true;
+    public bool AutoConfigureBot { get; set; } = false;
 }

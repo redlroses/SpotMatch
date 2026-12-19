@@ -66,6 +66,10 @@ builder.Host.UseWolverine(opts =>
         opts.UseRabbitMq(new Uri(rabbitConnection)).AutoProvision();
         opts.PublishMessage<SpotEnrichmentRequested>()
             .ToRabbitQueue(MessagingQueues.SpotEnrichmentRequests);
+        opts.PublishMessage<SpotAiDraftRequested>()
+            .ToRabbitQueue(MessagingQueues.SpotAiDraftRequests);
+        opts.PublishMessage<SpotDuplicateCheckRequested>()
+            .ToRabbitQueue(MessagingQueues.SpotAiDraftRequests);
         opts.ListenToRabbitQueue(MessagingQueues.SpotEnrichmentResults)
             .UseDurableInbox();
     }

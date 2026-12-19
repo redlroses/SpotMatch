@@ -118,10 +118,12 @@ public sealed class EnrichmentPipelineTests(IntegrationTestFixture fixture) : IA
             ["Media:S3:SecretKey"] = fixture.MinioSecretKey,
             ["Media:S3:BucketName"] = "spotmatch-test-media",
             ["AI:Provider"] = "Mock",
+            ["AI:WarmupOnStartup"] = "false",
             ["AI:MaxParallelMessages"] = "2",
             ["AI:RetryDelaySeconds:0"] = "1",
             ["AI:RetryDelaySeconds:1"] = "1",
-            ["AI:RetryDelaySeconds:2"] = "0"
+            ["AI:RetryDelaySeconds:2"] = "0",
+            ["Places:Enabled"] = "false"
         });
 
         EnrichmentWorkerHost.Configure(workerBuilder, services =>
@@ -407,6 +409,160 @@ public sealed class EnrichmentPipelineTests(IntegrationTestFixture fixture) : IA
             new CreateSpotRequest("Bad URL Spot", "Test", null, "Food", null, "javascript:alert(1)", null, null, null));
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ReEnrichApprovedSpot_ShouldPreserveApprovedStatusAndUpdateEnrichedFields()
+    {
+        var admin = await CreateAuthenticatedClientAsync(400_008, "ReEnrichAdmin");
+        var board = await CreateBoardAsync(admin, "ReEnrich Board", requireApproval: false);
+
+        const string title = "ReEnrich Ramen";
+        _stubChatClient.Behaviors[title] = attempt =>
+        {
+            var desc = attempt == 1 ? "First enrichment summary" : "Updated second enrichment summary";
+            var tags = attempt == 1 ? new[] { "ramen" } : new[] { "ramen", "upgraded" };
+            var payload = new EnrichedSpotResult(desc, tags, 2, title, 35.65, 139.70, null, null);
+            return new ChatResponse(new ChatMessage(ChatRole.Assistant, JsonSerializer.Serialize(payload)));
+        };
+
+        var createResp = await admin.PostAsJsonAsync(
+            $"/api/boards/{board.Id}/spots",
+            new CreateSpotRequest(title, "Great noodles", "Tokyo", "Food", null, null, null, null, null));
+        var created = (await createResp.Content.ReadFromJsonAsync<SpotDto>())!;
+
+        var approved = await WaitForSpotStateAsync(admin, board.Id, created.Id, s => s.Status == SpotStatus.Approved);
+        Assert.Equal("First enrichment summary", approved.DetailedDescription);
+
+        var reEnrichResp = await admin.PostAsync($"/api/boards/{board.Id}/spots/{created.Id}/re-enrich", null);
+        Assert.Equal(HttpStatusCode.Accepted, reEnrichResp.StatusCode);
+
+        var updated = await WaitForSpotStateAsync(
+            admin,
+            board.Id,
+            created.Id,
+            s => s.DetailedDescription == "Updated second enrichment summary");
+
+        Assert.Equal(SpotStatus.Approved, updated.Status);
+        Assert.Contains("upgraded", updated.Tags);
+    }
+
+    [Fact]
+    public async Task CreateSpot_WithMapSourceUrl_ShouldAutoPopulateCoordinates()
+    {
+        var admin = await CreateAuthenticatedClientAsync(400_009, "MapCoordsAdmin");
+        var board = await CreateBoardAsync(admin, "Map Coords Board", requireApproval: false);
+
+        const string mapUrl = "https://yandex.ru/maps/?ll=37.6173%2C55.7558&z=15";
+        var createResp = await admin.PostAsJsonAsync(
+            $"/api/boards/{board.Id}/spots",
+            new CreateSpotRequest("Red Square Cafe", "Historic view", "Moscow", "Cafe", null, mapUrl, null, null, null));
+        Assert.Equal(HttpStatusCode.Accepted, createResp.StatusCode);
+
+        var created = (await createResp.Content.ReadFromJsonAsync<SpotDto>())!;
+        Assert.NotNull(created.Latitude);
+        Assert.NotNull(created.Longitude);
+        Assert.Equal(55.7558, created.Latitude!.Value, precision: 4);
+        Assert.Equal(37.6173, created.Longitude!.Value, precision: 4);
+    }
+
+    [Fact]
+    public async Task GenerateAiDraft_ShouldReturnDraftViaRabbitMqRpcAndAllowDirectSaveWithoutDoubleLlmRun()
+    {
+        var admin = await CreateAuthenticatedClientAsync(400_010, "DraftAdmin");
+        var board = await CreateBoardAsync(admin, "AI Draft Board", requireApproval: false);
+
+        const string title = "Weekenders Coffee Roasters";
+        _stubChatClient.Behaviors[title] = _ =>
+        {
+            var draft = new DraftSpotAiOutput(
+                title,
+                "Hidden courtyard specialty coffee.",
+                "Minimalist roastery tucked behind a parking lot in Kyoto.",
+                "Nakagyo, Kyoto",
+                "Cafe",
+                2,
+                ["coffee", "kyoto", "courtyard"],
+                "Weekenders Coffee Tominokoji",
+                35.0079,
+                135.7642,
+                null,
+                new Dictionary<string, string> { ["vibe"] = "calm" });
+
+            return new ChatResponse(new ChatMessage(ChatRole.Assistant, JsonSerializer.Serialize(draft)));
+        };
+
+        var draftResp = await admin.PostAsJsonAsync(
+            $"/api/boards/{board.Id}/spots/ai-draft",
+            new GenerateSpotDraftRequest(title, null, null, "Kyoto"));
+        Assert.Equal(HttpStatusCode.OK, draftResp.StatusCode);
+        var draftDto = (await draftResp.Content.ReadFromJsonAsync<SpotAiDraftDto>())!;
+        Assert.Equal(title, draftDto.Title);
+        Assert.Equal("Nakagyo, Kyoto", draftDto.LocationLabel);
+        Assert.Equal((short)2, draftDto.PriceTier);
+        Assert.Equal(35.0079, draftDto.Latitude);
+        Assert.Equal(1, _stubChatClient.AttemptsByTitle[title]);
+
+        var saveResp = await admin.PostAsJsonAsync(
+            $"/api/boards/{board.Id}/spots",
+            new CreateSpotRequest(
+                draftDto.Title,
+                draftDto.BriefDescription,
+                draftDto.LocationLabel,
+                draftDto.Category,
+                draftDto.PriceTier,
+                null,
+                draftDto.Latitude,
+                draftDto.Longitude,
+                draftDto.Tags,
+                DetailedDescription: draftDto.DetailedDescription,
+                SearchName: draftDto.SearchName,
+                PhotoUrls: draftDto.PhotoUrls,
+                SkipAiEnrichment: true));
+        Assert.Equal(HttpStatusCode.Accepted, saveResp.StatusCode);
+        var saved = (await saveResp.Content.ReadFromJsonAsync<SpotDto>())!;
+        Assert.Equal(SpotStatus.Approved, saved.Status);
+
+        await Task.Delay(300);
+        Assert.Equal(1, _stubChatClient.AttemptsByTitle[title]);
+    }
+
+    [Fact]
+    public async Task CheckDuplicates_WithUseAi_ShouldMergeSemanticDuplicatesFromWorker()
+    {
+        var admin = await CreateAuthenticatedClientAsync(400_011, "AiDupAdmin");
+        var board = await CreateBoardAsync(admin, "AI Dup Board", requireApproval: false);
+
+        var existingResp = await admin.PostAsJsonAsync(
+            $"/api/boards/{board.Id}/spots",
+            new CreateSpotRequest(
+                "Golden Pavilion",
+                "Famous zen temple",
+                "Kyoto",
+                "Temple",
+                1,
+                null,
+                null,
+                null,
+                ["temple"],
+                SkipAiEnrichment: true));
+        var existing = (await existingResp.Content.ReadFromJsonAsync<SpotDto>())!;
+
+        const string queryTitle = "Kinkaku-ji Temple";
+        _stubChatClient.Behaviors[queryTitle] = _ =>
+        {
+            var payload = new SemanticDuplicateAiOutput([existing.Id.ToString(), Guid.NewGuid().ToString()]);
+            return new ChatResponse(new ChatMessage(ChatRole.Assistant, JsonSerializer.Serialize(payload)));
+        };
+
+        var checkResp = await admin.PostAsJsonAsync(
+            $"/api/boards/{board.Id}/spots/check-duplicates",
+            new CheckDuplicatesRequest(queryTitle, "Kyoto", UseAi: true));
+        Assert.Equal(HttpStatusCode.OK, checkResp.StatusCode);
+        var candidates = (await checkResp.Content.ReadFromJsonAsync<IReadOnlyList<DuplicateCandidateDto>>())!;
+        var match = Assert.Single(candidates);
+        Assert.Equal(existing.Id, match.SpotId);
+        Assert.Equal("ai_semantic", match.Reason);
     }
 
     private async Task<HttpClient> CreateAuthenticatedClientAsync(long telegramId, string firstName)

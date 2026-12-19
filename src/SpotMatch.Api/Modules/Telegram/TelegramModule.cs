@@ -29,6 +29,7 @@ public static class TelegramModule
         });
 
         services.AddScoped<TelegramNotificationService>();
+        services.AddHostedService<TelegramBotConfigurator>();
         return services;
     }
 

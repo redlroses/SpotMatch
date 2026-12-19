@@ -19,6 +19,10 @@ public sealed class TestEventCollector
 {
     public ConcurrentBag<SpotEnrichmentRequested> EnrichmentRequests { get; } = [];
     public ConcurrentBag<MatchCreated> MatchesCreated { get; } = [];
+    public ConcurrentBag<MatchRevoked> MatchesRevoked { get; } = [];
+    public ConcurrentBag<SpotDeleted> SpotsDeleted { get; } = [];
+    public ConcurrentBag<BoardDeleted> BoardsDeleted { get; } = [];
+    public ConcurrentBag<BoardMemberRemoved> BoardMembersRemoved { get; } = [];
 
     public static async Task WaitUntilAsync(Func<bool> predicate, TimeSpan? timeout = null)
     {
@@ -30,6 +34,17 @@ public sealed class TestEventCollector
 
         Assert.True(predicate(), "Timed out waiting for Wolverine event.");
     }
+
+    public static async Task WaitUntilAsync(Func<Task<bool>> predicate, TimeSpan? timeout = null)
+    {
+        var deadline = DateTimeOffset.UtcNow.Add(timeout ?? TimeSpan.FromSeconds(5));
+        while (!await predicate() && DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(50);
+        }
+
+        Assert.True(await predicate(), "Timed out waiting for asynchronous state.");
+    }
 }
 
 public static class IntegrationTestEventHandler
@@ -39,6 +54,18 @@ public static class IntegrationTestEventHandler
 
     public static void Handle(MatchCreated message, TestEventCollector collector) =>
         collector.MatchesCreated.Add(message);
+
+    public static void Handle(MatchRevoked message, TestEventCollector collector) =>
+        collector.MatchesRevoked.Add(message);
+
+    public static void Handle(SpotDeleted message, TestEventCollector collector) =>
+        collector.SpotsDeleted.Add(message);
+
+    public static void Handle(BoardDeleted message, TestEventCollector collector) =>
+        collector.BoardsDeleted.Add(message);
+
+    public static void Handle(BoardMemberRemoved message, TestEventCollector collector) =>
+        collector.BoardMembersRemoved.Add(message);
 }
 
 public sealed class TestWolverineExtension : IWolverineExtension
@@ -106,6 +133,7 @@ public sealed class IntegrationTestFixture : IAsyncLifetime
                 builder.UseSetting("Telegram:BotToken", TestBotToken);
                 builder.UseSetting("Telegram:WebhookSecretToken", TestWebhookSecret);
                 builder.UseSetting("Telegram:NotificationsEnabled", "false");
+                builder.UseSetting("Telegram:AutoConfigureBot", "false");
 
                 builder.ConfigureServices(services =>
                 {

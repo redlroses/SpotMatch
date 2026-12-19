@@ -31,7 +31,7 @@ public sealed class SpotEnrichmentResultHandler
             return;
         }
 
-        if (spot.Status != SpotStatus.PendingEnrichment)
+        if (!message.PreserveStatus && spot.Status != SpotStatus.PendingEnrichment)
         {
             logger.LogInformation(
                 "Ignored SpotEnriched for spot {SpotId} in non-pending status {Status}",
@@ -81,19 +81,24 @@ public sealed class SpotEnrichmentResultHandler
             .Select(s => new SpotDuplicateCandidate(s.Id, s.Title, s.Latitude, s.Longitude))
             .ToListAsync(ct);
 
-        var possibleDuplicateId = DuplicateSpotDetector.FindPossibleDuplicate(
+        var duplicateMatch = DuplicateSpotDetector.FindMatches(
             new SpotDuplicateCandidate(spot.Id, spot.Title, spot.Latitude, spot.Longitude),
-            existingCandidates);
+            existingCandidates,
+            100.0).FirstOrDefault();
 
-        spot.Metadata = MergeMetadata(spot.Metadata, message.MetadataJson, possibleDuplicateId);
-        spot.Status = (board?.RequireApproval ?? false)
-            ? SpotStatus.PendingApproval
-            : SpotStatus.Approved;
+        spot.Metadata = MergeMetadata(spot.Metadata, message.MetadataJson, duplicateMatch);
+        if (!message.PreserveStatus)
+        {
+            spot.Status = (board?.RequireApproval ?? false)
+                ? SpotStatus.PendingApproval
+                : SpotStatus.Approved;
+        }
+
         spot.UpdatedAt = timeProvider.GetUtcNow();
 
         await db.SaveChangesAsync(ct);
 
-        if (spot.Status == SpotStatus.PendingApproval)
+        if (!message.PreserveStatus && spot.Status == SpotStatus.PendingApproval)
         {
             await context.PublishAsync(new SpotPendingApproval(
                 spot.BoardId,
@@ -101,17 +106,20 @@ public sealed class SpotEnrichmentResultHandler
                 spot.Title,
                 spot.CreatedBy));
         }
+
+        await context.PublishAsync(new SpotUpdated(spot.BoardId, spot.Id, spot.Status.ToString(), "enriched"));
     }
 
     public async Task HandleAsync(
         SpotEnrichmentFailed message,
         SpotsDbContext db,
+        IMessageContext context,
         TimeProvider timeProvider,
         ILogger<SpotEnrichmentResultHandler> logger,
         CancellationToken ct)
     {
         var spot = await db.Spots.SingleOrDefaultAsync(s => s.Id == message.SpotId, ct);
-        if (spot is null || spot.Status != SpotStatus.PendingEnrichment)
+        if (spot is null || (!message.PreserveStatus && spot.Status != SpotStatus.PendingEnrichment))
         {
             return;
         }
@@ -125,6 +133,7 @@ public sealed class SpotEnrichmentResultHandler
 
         logger.LogWarning("Recorded enrichment failure for spot {SpotId}: {Error}", spot.Id, spot.EnrichmentError);
         await db.SaveChangesAsync(ct);
+        await context.PublishAsync(new SpotUpdated(spot.BoardId, spot.Id, spot.Status.ToString(), "enrichment_failed"));
     }
 
     private static bool IsValidCoordinates(double lat, double lon) =>
@@ -171,7 +180,7 @@ public sealed class SpotEnrichmentResultHandler
     private static string MergeMetadata(
         string existingJson,
         string incomingJson,
-        Guid? possibleDuplicateId)
+        DuplicateMatch? duplicateMatch)
     {
         var merged = ParseObjectOrEmpty(existingJson);
         var incoming = ParseObjectOrEmpty(incomingJson);
@@ -184,9 +193,10 @@ public sealed class SpotEnrichmentResultHandler
             }
         }
 
-        if (possibleDuplicateId is not null)
+        if (duplicateMatch is not null)
         {
-            merged["possibleDuplicateOfSpotId"] = possibleDuplicateId.Value.ToString();
+            merged["possibleDuplicateOfSpotId"] = duplicateMatch.SpotId.ToString();
+            merged["possibleDuplicateOfTitle"] = duplicateMatch.Title;
         }
 
         return merged.ToJsonString();

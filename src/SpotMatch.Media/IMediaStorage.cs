@@ -11,3 +11,41 @@ public interface IMediaStorage
     string GetPublicUrl(string key);
     string GetThumbKey(string fullKey);
 }
+
+/// <summary>
+/// Extracts validated storage keys from internal media keys or public media URLs.
+/// </summary>
+public static class MediaKeyHelper
+{
+    public static bool TryExtractKey(IMediaStorage storage, string? publicUrlOrKey, out string key)
+    {
+        key = string.Empty;
+        if (string.IsNullOrWhiteSpace(publicUrlOrKey))
+        {
+            return false;
+        }
+
+        var trimmed = publicUrlOrKey.Trim();
+        if (trimmed.StartsWith("media/", StringComparison.Ordinal) &&
+            !trimmed.Contains("..", StringComparison.Ordinal))
+        {
+            key = trimmed;
+            return true;
+        }
+
+        var prefix = storage.GetPublicUrl("media/");
+        if (!trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var candidate = $"media/{trimmed[prefix.Length..]}";
+        if (candidate.Length <= "media/".Length || candidate.Contains("..", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        key = candidate;
+        return true;
+    }
+}

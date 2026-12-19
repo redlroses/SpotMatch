@@ -6,6 +6,7 @@ using Microsoft.Extensions.Http.Resilience;
 using Microsoft.Extensions.Options;
 using OpenAI;
 using SpotMatch.Contracts.Events;
+using SpotMatch.Enrichment.Worker.Places;
 using SpotMatch.Media;
 using Wolverine;
 using Wolverine.ErrorHandling;
@@ -27,8 +28,10 @@ public static class EnrichmentWorkerHost
     {
         builder.AddServiceDefaults(addDefaultHttpResilience: false);
         builder.Services.Configure<AiOptions>(builder.Configuration.GetSection(AiOptions.SectionName));
+        builder.Services.Configure<PlaceProvidersOptions>(builder.Configuration.GetSection(PlaceProvidersOptions.SectionName));
 
         var aiOptions = builder.Configuration.GetSection(AiOptions.SectionName).Get<AiOptions>() ?? new AiOptions();
+        var placesOptions = builder.Configuration.GetSection(PlaceProvidersOptions.SectionName).Get<PlaceProvidersOptions>() ?? new PlaceProvidersOptions();
         var effectiveTimeoutSeconds = Math.Max(1, aiOptions.TimeoutSeconds);
 
         builder.Services.AddHttpClient(LlmHttpClientName, client =>
@@ -51,9 +54,20 @@ public static class EnrichmentWorkerHost
             AllowAutoRedirect = false
         }).AddStandardResilienceHandler();
 
+        builder.Services.AddHttpClient(PlaceEnrichmentWaterfall.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(Math.Clamp(placesOptions.TimeoutSeconds, 2, 30));
+        });
+
         builder.Services.AddSpotMatchMedia(builder.Configuration);
         builder.Services.AddSingleton<RemoteImageFetcher>();
+        builder.Services.AddSingleton<IPlaceDataProvider, GooglePlacesProvider>();
+        builder.Services.AddSingleton<IPlaceDataProvider, FoursquarePlacesProvider>();
+        builder.Services.AddSingleton<IPlaceDataProvider, OsmWikipediaProvider>();
+        builder.Services.AddSingleton<IPlaceDataProvider, UnsplashPhotoProvider>();
+        builder.Services.AddSingleton<PlaceEnrichmentWaterfall>();
         builder.Services.AddSingleton<IChatClient>(sp => CreateChatClient(sp));
+        builder.Services.AddHostedService<AiWarmupService>();
 
         var retryDelays = (aiOptions.RetryDelaySeconds ?? [])
             .Where(s => s > 0)
@@ -70,6 +84,8 @@ public static class EnrichmentWorkerHost
             {
                 opts.UseRabbitMq(new Uri(rabbitConnection)).AutoProvision();
                 opts.ListenToRabbitQueue(MessagingQueues.SpotEnrichmentRequests)
+                    .MaximumParallelMessages(Math.Max(1, aiOptions.MaxParallelMessages));
+                opts.ListenToRabbitQueue(MessagingQueues.SpotAiDraftRequests)
                     .MaximumParallelMessages(Math.Max(1, aiOptions.MaxParallelMessages));
 
                 opts.PublishMessage<SpotEnriched>()
@@ -119,7 +135,7 @@ public static class EnrichmentWorkerHost
             : (ex.Message.Length > 500 ? ex.Message.Trim()[..500] : ex.Message.Trim());
 
         var bus = new MessageBus(runtime);
-        await bus.PublishAsync(new SpotEnrichmentFailed(request.SpotId, error));
+        await bus.PublishAsync(new SpotEnrichmentFailed(request.SpotId, error, request.PreserveStatus));
     }
 
     private static IChatClient CreateChatClient(IServiceProvider sp)

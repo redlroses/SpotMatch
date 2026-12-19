@@ -14,4 +14,5 @@ public sealed class AiOptions
     public int TimeoutSeconds { get; set; } = 30;
     public int MaxParallelMessages { get; set; } = 4;
     public int[]? RetryDelaySeconds { get; set; }
+    public bool WarmupOnStartup { get; set; } = false;
 }
